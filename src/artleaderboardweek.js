@@ -97,9 +97,7 @@ async function resetleaderboard(guild, client) {
 		ctx = canvas.getContext("2d");
 		const background = await Canvas.loadImage(path.join(sourceUIPath, "gallery2.png"));
 
-		const [n1, n2, n3] = await Promise.all(
-			topPlaces.map((p) => Canvas.loadImage(p.image.url.toString())),
-		);
+		const [n1, n2, n3] = topPlaces.map((p) => p.image);
 
 		frame = await Canvas.loadImage(path.join(sourceUIPath, "artframe.png"));
 		gold = await Canvas.loadImage(path.join(sourceUIPath, "gold2.png"));
@@ -281,6 +279,41 @@ async function assignRoles(guild, artists, roleId) {
 		}
 	}
 }
+
+async function loadAttachmentImage(attachment, messageId) {
+	const mimeType = attachment.contentType?.split(";")[0].trim().toLowerCase();
+	let pngProxyUrl = null;
+	if (attachment.proxyURL) {
+		try {
+			const url = new URL(attachment.proxyURL);
+			url.searchParams.set("format", "png");
+			pngProxyUrl = url.toString();
+		} catch {
+			pngProxyUrl = null;
+		}
+	}
+
+	const candidateUrls =
+		mimeType === "image/webp"
+			? [pngProxyUrl].filter(Boolean)
+			: [attachment.url, pngProxyUrl].filter(Boolean);
+
+	for (const url of candidateUrls) {
+		try {
+			const response = await fetch(url);
+			if (!response.ok) {
+				throw new Error(`Attachment URL invalid: ${url} (${response.status})`);
+			}
+			const buffer = Buffer.from(await response.arrayBuffer());
+			return await CanvasModule.loadImage(buffer);
+		} catch (error) {
+			logger.error(`Failed to load image for msg ${messageId} from ${url}:`, error);
+		}
+	}
+
+	return null;
+}
+
 async function fetchImage(artchannels, messageId, client) {
 	for (const channelId of artchannels) {
 		try {
@@ -292,18 +325,16 @@ async function fetchImage(artchannels, messageId, client) {
 			await channel.messages.cache.delete(messageId);
 			const msg = await channel.messages.fetch(messageId, { force: true });
 			if (msg) {
-				const attachment = msg.attachments.first();
-				if (attachment && supportedImageTypes.includes(attachment.contentType)) {
-					try {
-						const response = await fetch(attachment.url, { method: "HEAD" });
-						if (!response.ok)
-							logger.error(`Attachment URL invalid: ${attachment.url} (${response.status})`);
-						return attachment;
-					} catch (urlError) {
-						logger.error(`Failed to validate URL: ${attachment.url}`, urlError);
-					}
+				const attachment = msg.attachments.find((att) =>
+					supportedImageTypes.includes(att.contentType?.split(";")[0].trim().toLowerCase()),
+				);
+				if (attachment) {
+					const image = await loadAttachmentImage(attachment, messageId);
+					if (image) return image;
 				} else {
-					logger.error(`Unsupported type: ${attachment.contentType} for msg ${messageId}`);
+					logger.error(
+						`Unsupported type: ${msg.attachments.first()?.contentType ?? "none"} for msg ${messageId}`,
+					);
 				}
 			}
 		} catch (error) {
