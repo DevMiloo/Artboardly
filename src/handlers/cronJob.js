@@ -1,6 +1,7 @@
 const cron = require("node-cron");
+const { RESTJSONErrorCodes } = require("discord.js");
 const { resetleaderboard } = require("../artleaderboardweek.js");
-const { ArtBoardConfig } = require("../dbFunctions.js");
+const { ArtBoardConfig, ArtLeaderboard } = require("../dbFunctions.js");
 const Log = require("../utils/logger.js");
 const logger = new Log("cronJob");
 
@@ -49,6 +50,8 @@ function getNextResetDate(lastReset, postInterval, postTime, postDay, failedRese
 
 function startCron(client) {
 	cron.schedule("* * * * *", async () => {
+		if (!client.isReady()) return;
+
 		try {
 			const allConfigs = await ArtBoardConfig.findAll();
 			const now = Date.now();
@@ -68,7 +71,11 @@ function startCron(client) {
 					// console.log(`  Trigger?   : ${now >= nextReset.getTime()}`);
 
 					if (now >= nextReset.getTime()) {
-						const guild = await client.guilds.fetch(config.server_id);
+						const guild =
+							client.guilds.cache.get(config.server_id) ??
+							(await client.guilds.fetch(config.server_id));
+						if (!guild.available) continue;
+
 						const success = await resetleaderboard(guild, client);
 
 						if (!success) {
@@ -77,6 +84,14 @@ function startCron(client) {
 						}
 					}
 				} catch (configError) {
+					if (configError?.code === RESTJSONErrorCodes.UnknownGuild) {
+						logger.warn(
+							`Guild ${config.server_id} no longer exists or bot was removed. Cleaning up stale database records.`,
+						);
+						await ArtBoardConfig.destroy({ where: { server_id: config.server_id } });
+						await ArtLeaderboard.destroy({ where: { server_id: config.server_id } });
+						continue;
+					}
 					logger.error(`at ${config.server_id}:`, configError);
 				}
 			}

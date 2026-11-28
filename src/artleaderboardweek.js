@@ -1,16 +1,29 @@
+const fs = require("node:fs");
+const path = require("node:path");
 const { ArtBoardConfig, ArtLeaderboard } = require("./dbFunctions.js");
 const Log = require("./utils/logger.js");
 const logger = new Log("LeaderBoard");
+
+const sourceUIPath = path.join(__dirname, "leaderboardimages");
+const fontsDir = path.join(sourceUIPath, "fonts");
+const bundledFontsConf = path.join(fontsDir, "fonts.conf");
+
+if (
+	process.platform !== "win32" &&
+	!process.env.FONTCONFIG_FILE &&
+	!process.env.FONTCONFIG_PATH &&
+	fs.existsSync(bundledFontsConf)
+) {
+	process.env.FONTCONFIG_FILE = bundledFontsConf;
+	process.env.FONTCONFIG_PATH = fontsDir;
+}
+
 const CanvasModule = require("canvas");
 const { registerFont } = CanvasModule;
-const fs = require("node:fs");
-const path = require("node:path");
 
 const reactionUpdate = new Map();
 const DEBOUNCE_MS = 5000;
 const supportedImageTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"];
-const sourceUIPath = path.join(__dirname, "leaderboardimages");
-const fontsDir = path.join(sourceUIPath, "fonts");
 const regular = path.join(fontsDir, "Montserrat-Regular.ttf");
 const italic = path.join(fontsDir, "Montserrat-Italic.ttf");
 
@@ -50,7 +63,14 @@ async function resetleaderboard(guild, client) {
 
 	if (!artchannels || !channeltosendid) return false;
 
-	const channeltosend = client.channels.cache.get(channeltosendid);
+	const channeltosend =
+		client.channels.cache.get(channeltosendid) ??
+		(await client.channels.fetch(channeltosendid).catch(() => null));
+
+	if (!channeltosend) {
+		logger.error(`Leaderboard channel ${channeltosendid} not found for guild ${guild.id}`);
+		return false;
+	}
 
 	try {
 		const leaderboard = await ArtLeaderboard.findOne({ where: { server_id: guild.id } });
@@ -257,13 +277,15 @@ async function resetleaderboard(guild, client) {
 
 		return true;
 	} catch (error) {
-		channeltosend.send(
-			String(
-				"An error occurred while resetting the leaderboard. Please contact the bot dev with the following error message:\n```\n",
+		await channeltosend
+			.send(
+				String(
+					"An error occurred while resetting the leaderboard. Please contact the bot dev with the following error message:\n```\n",
+				)
+					.concat(error)
+					.concat("\n```"),
 			)
-				.concat(error)
-				.concat("\n```"),
-		);
+			.catch(() => {});
 		logger.error("Error resetting leaderboard:", error);
 	}
 }
